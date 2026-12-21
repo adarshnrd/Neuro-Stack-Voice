@@ -109,6 +109,16 @@ router.post(
 
 router.post('/:sessionId/extend', attachUserIfPresent, validateUuidParam('sessionId'), interviewController.extend);
 
+// Smart extension: resume an interview session that was ended early with
+// unanswered questions. Anonymous-friendly for the same reason /extend is.
+// See docs/project-improvement/SMART_INTERVIEW_EXTENSION_AND_RESUME_PLAN.md.
+router.post(
+  '/:sessionId/resume',
+  attachUserIfPresent,
+  validateUuidParam('sessionId'),
+  interviewController.resumeSession
+);
+
 // Manually regenerates the final narrative (overallFeedback) for an
 // already-completed session — see
 // docs/project-improvement/RICH_EVALUATION_SCALE_PLAN.md §6.

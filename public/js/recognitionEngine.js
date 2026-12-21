@@ -1,3 +1,5 @@
+import { cleanTechnicalTranscript } from './techLexicon.js';
+
 export class RecognitionEngine {
   constructor() {
     this.supported = false;
@@ -40,7 +42,26 @@ export class RecognitionEngine {
     this.previousTranscript = '';
     this.isResumeMode = false;
 
+    // Active question context for technical lexicon biasing
+    this.questionContext = {
+      techStack: '',
+      topic: '',
+      expectedKeywords: [],
+    };
+
     this._setupListeners();
+  }
+
+  /**
+   * Set question context for client-side technical lexicon biasing
+   * @param {{ techStack?: string, topic?: string, expectedKeywords?: string[] }} context
+   */
+  setQuestionContext(context = {}) {
+    this.questionContext = {
+      techStack: context?.techStack || '',
+      topic: context?.topic || '',
+      expectedKeywords: Array.isArray(context?.expectedKeywords) ? context.expectedKeywords : [],
+    };
   }
 
   /**
@@ -65,7 +86,18 @@ export class RecognitionEngine {
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i];
         if (res.isFinal) {
-          newFinal += res[0].transcript;
+          const alternatives = [];
+          for (let a = 0; a < res.length && a < 3; a++) {
+            if (res[a] && res[a].transcript) {
+              alternatives.push(res[a].transcript);
+            }
+          }
+          const rawTranscript = res[0] ? res[0].transcript : '';
+          const cleaned = cleanTechnicalTranscript(rawTranscript, {
+            ...this.questionContext,
+            alternatives,
+          });
+          newFinal += cleaned;
         } else {
           interim += res[0].transcript;
         }
@@ -137,9 +169,10 @@ export class RecognitionEngine {
 
         if (this.onSilenceCallback) {
           // In resume mode, merge previous + new transcript
-          const fullText = this.isResumeMode
+          const rawFullText = this.isResumeMode
             ? `${this.previousTranscript} ${this.finalTranscript}`.trim()
             : this.finalTranscript.trim();
+          const fullText = cleanTechnicalTranscript(rawFullText, this.questionContext);
           this.onSilenceCallback(fullText);
         }
       }
@@ -216,9 +249,10 @@ export class RecognitionEngine {
     if (!this.supported) return '';
     clearTimeout(this.silenceTimer);
 
-    const fullText = this.isResumeMode
+    const rawFullText = this.isResumeMode
       ? `${this.previousTranscript} ${this.finalTranscript}`.trim()
       : this.finalTranscript.trim();
+    const fullText = cleanTechnicalTranscript(rawFullText, this.questionContext);
 
     this.shouldRestart = false;
     this.isListening   = false;

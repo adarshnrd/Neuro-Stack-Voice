@@ -709,7 +709,18 @@ export class UIManager {
 
       let bodyContent;
       if (!wasAnswered) {
-        bodyContent = `<p class="q-feedback-text" style="color:var(--text-3);font-style:italic">This question was not attempted.</p>`;
+        const guidanceBlock = evalData?.guidance
+          ? `
+            <div class="q-section-label" style="margin-top:12px">Study Guide & Model Answer</div>
+            <div class="q-feedback-text">${renderMarkdown(evalData.guidance)}</div>
+          `
+          : `
+            <button type="button" class="btn-link q-guidance-btn" data-question-id="${q.id}" style="margin-top:12px">💡 Prepare Model Answer & Study Guide</button>
+          `;
+        bodyContent = `
+          <p class="q-feedback-text" style="color:var(--text-3);font-style:italic">This question was not attempted.</p>
+          ${guidanceBlock}
+        `;
       } else if (isProcessing) {
         bodyContent = `
           ${answerBlock}
@@ -1181,6 +1192,102 @@ export class UIManager {
     if (reopenQuestionId !== undefined && reopenQuestionId !== null) {
       const item = container.querySelector(`.q-item[data-question-id="${reopenQuestionId}"]`);
       if (item) item.classList.add('open');
+    }
+  }
+
+  /**
+   * Displays the choice modal when a user clicks Extend Interview on a session
+   * with unanswered/skipped questions. Lets them choose between resuming the
+   * remaining questions immediately or generating 5 new questions via AI.
+   * See docs/project-improvement/SMART_INTERVIEW_EXTENSION_AND_RESUME_PLAN.md.
+   */
+  showExtendChoiceModal({ unansweredCount, nextQuestionNumber, totalCount, onResume, onGenerateNew }) {
+    const existing = document.querySelector('.extend-choice-overlay');
+    if (existing) existing.remove();
+
+    const overlay = document.createElement('div');
+    overlay.className = 'extend-choice-overlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-labelledby', 'extend-modal-title');
+
+    const plural = unansweredCount === 1 ? 'question' : 'questions';
+
+    overlay.innerHTML = `
+      <div class="extend-choice-modal">
+        <div class="extend-choice-header">
+          <h3 id="extend-modal-title">Extend Your Interview</h3>
+          <p>You have <strong>${unansweredCount} unanswered ${plural}</strong> remaining from this interview. How would you like to proceed?</p>
+        </div>
+        <div class="extend-choice-options">
+          <button type="button" class="extend-choice-option option-resume" id="btn-choice-resume">
+            <div class="option-title-row">
+              <span class="option-title">▶ Resume Unanswered Questions</span>
+              <span class="option-badge">Recommended</span>
+            </div>
+            <p class="option-desc">Continue where you left off at Question ${nextQuestionNumber} of ${totalCount}. Instant — no waiting for AI question generation.</p>
+          </button>
+          <button type="button" class="extend-choice-option option-new" id="btn-choice-new">
+            <div class="option-title-row">
+              <span class="option-title">✨ Generate 5 Brand New Questions</span>
+            </div>
+            <p class="option-desc">Keep unanswered questions as skipped and generate 5 new questions using AI.</p>
+          </button>
+        </div>
+        <div class="extend-choice-footer">
+          <button type="button" class="btn-secondary" id="btn-choice-cancel" style="padding: 8px 18px; font-size: 0.85rem;">Cancel</button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(overlay);
+
+    requestAnimationFrame(() => {
+      overlay.classList.add('open');
+      const resumeBtn = overlay.querySelector('#btn-choice-resume');
+      if (resumeBtn) resumeBtn.focus();
+    });
+
+    const cleanup = () => {
+      overlay.classList.remove('open');
+      document.removeEventListener('keydown', handleKeyDown);
+      setTimeout(() => {
+        if (overlay.parentNode) overlay.remove();
+      }, 200);
+    };
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        cleanup();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) cleanup();
+    });
+
+    const cancelBtn = overlay.querySelector('#btn-choice-cancel');
+    if (cancelBtn) {
+      cancelBtn.addEventListener('click', () => cleanup());
+    }
+
+    const resumeBtn = overlay.querySelector('#btn-choice-resume');
+    if (resumeBtn) {
+      resumeBtn.addEventListener('click', () => {
+        cleanup();
+        if (typeof onResume === 'function') onResume();
+      });
+    }
+
+    const newBtn = overlay.querySelector('#btn-choice-new');
+    if (newBtn) {
+      newBtn.addEventListener('click', () => {
+        cleanup();
+        if (typeof onGenerateNew === 'function') onGenerateNew();
+      });
     }
   }
 }
