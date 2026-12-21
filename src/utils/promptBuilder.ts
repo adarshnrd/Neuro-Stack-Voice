@@ -621,11 +621,11 @@ Do not include any text outside the JSON object.`;
 };
 
 // ============================================================
-// ANSWER GUIDANCE PROMPT — for a question whose own scoring genuinely
-// failed (every configured AI provider was tried and failed). Deliberately
-// does NOT take the candidate's answer at all: the whole point is to give
-// useful guidance even when nothing could be said about what they actually
-// answered. See interview.service.ts's getAnswerGuidance.
+// ANSWER GUIDANCE PROMPT — for an unattempted/skipped question or a
+// question whose own scoring genuinely failed (every configured AI provider
+// was tried and failed). Deliberately does NOT take the candidate's answer:
+// the point is to give useful model answers and study guidance for learning
+// and interview review. See interview.service.ts's getAnswerGuidance.
 // ============================================================
 export const getAnswerGuidancePrompt = (
   question: string,
@@ -638,10 +638,10 @@ export const getAnswerGuidancePrompt = (
   return `
 ${SYSTEM_PROMPT}
 
-A candidate was asked the interview question below during a technical interview, but their answer could not be scored (the scoring AI was unavailable). ${
+A candidate has the following interview question to study from their technical interview. ${
     narrative
-      ? `Independent of any answer, provide guidance on how a strong ${level.label} (${level.experience}) candidate should structure and tell this narrative well — this is an opening narrative question, not a technical one.`
-      : `Independent of any answer, provide guidance on how a strong ${level.label} (${level.experience}) candidate should approach and answer this question well.`
+      ? `Provide guidance on how a strong ${level.label} (${level.experience}) candidate should structure and tell this narrative well — this is an opening narrative question, not a technical one.`
+      : `Provide guidance on how a strong ${level.label} (${level.experience}) candidate should approach and answer this question well.`
   }
 
 Interview question${topic ? ` (topic: ${topic})` : ''}:

@@ -227,6 +227,25 @@ class InterviewController {
     }
   }
 
+  async resumeSession(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = getOwnerId(req);
+      const { sessionId } = req.params;
+      const { session, resumeQuestionIndex } = await interviewService.resumeSession(
+        sessionId,
+        userId
+      );
+      res.status(200).json({
+        success: true,
+        session,
+        resumeQuestionIndex,
+        data: { session, resumeQuestionIndex },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   /**
    * Manually re-runs the final narrative (overallFeedback) for an
    * already-completed session — see RICH_EVALUATION_SCALE_PLAN.md §6.

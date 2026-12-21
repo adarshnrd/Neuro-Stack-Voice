@@ -367,7 +367,7 @@ export interface EvaluationData {
   // Only `completed` evaluations contribute to the overall-score average
   // (see computeOverallScore) — an absent/pending/processing/failed score
   // is excluded from the denominator entirely, never counted as a zero.
-  score?: number;
+  score?: number | null;
   /** Legacy single blended write-up field. No longer written by new
    *  evaluations (see EvaluationResult) — kept optional purely so rows
    *  saved before the structured-fields change stay readable without a

@@ -240,7 +240,7 @@ class InterviewService {
    *  mere existence with a score already meant "done"). See
    *  RICH_EVALUATION_SCALE_PLAN.md §6. */
   private isEvaluationCompleted(e: EvaluationData): boolean {
-    return e.status === 'completed' || (!e.status && typeof e.score === 'number');
+    return typeof e.score === 'number' && (e.status === 'completed' || !e.status);
   }
 
   /**
@@ -778,6 +778,7 @@ class InterviewService {
     // entry (or a legacy row with no status field, which only ever got
     // written once its AI call had already resolved) is done either way.
     const isStillInFlight = (session: SessionData, qid: number): boolean => {
+      if (this.pendingEvaluations.has(`${sessionId}:${qid}`)) return true;
       const e = (session.evaluations || []).find((ev) => ev.questionId === qid);
       return !e || e.status === 'processing';
     };
@@ -968,18 +969,19 @@ class InterviewService {
     }
 
     const evalEntry = (session.evaluations || []).find((e) => e.questionId === questionId);
+    const isSkippedOrUnattempted = !session.answers || !session.answers.some((a) => a.questionId === questionId && a.text?.trim());
     const isFailedEvaluation =
       !!evalEntry && (evalEntry.status === 'failed' || (!evalEntry.status && evalEntry.unavailable));
-    if (!isFailedEvaluation) {
+    if (!isFailedEvaluation && !isSkippedOrUnattempted) {
       throw new AppError(
-        'Answer guidance is only available for a question whose scoring genuinely failed.',
+        'Answer guidance is only available for unattempted questions or questions whose scoring failed.',
         400
       );
     }
 
     // Already fetched (and cached) once — hand back the existing session
     // rather than paying for another AI call.
-    if (evalEntry.guidance) {
+    if (evalEntry?.guidance) {
       return { session, providerSwitch: null };
     }
 
@@ -1002,16 +1004,55 @@ class InterviewService {
     }
 
     const updated = await interviewRepository.updateSessionWith(sessionId, (current) => {
-      const currentEntry = (current.evaluations || []).find((e) => e.questionId === questionId);
-      if (!currentEntry) return undefined; // shouldn't happen — the entry existed moments ago
+      const existingEvals = current.evaluations || [];
+      const currentEntry = existingEvals.find((e) => e.questionId === questionId);
+      const updatedEntry: EvaluationData = currentEntry
+        ? { ...currentEntry, guidance: result.guidance }
+        : {
+            questionId,
+            guidance: result.guidance,
+            status: 'completed' as const,
+            score: null,
+            summary: 'Study guide and model answer requested for unattempted question.',
+          };
       const evaluations = [
-        ...(current.evaluations || []).filter((e) => e.questionId !== questionId),
-        { ...currentEntry, guidance: result.guidance },
+        ...existingEvals.filter((e) => e.questionId !== questionId),
+        updatedEntry,
       ];
       return { evaluations };
     });
 
     return { session: updated, providerSwitch };
+  }
+
+  /**
+   * Resumes an existing session that was ended early with unanswered questions.
+   * Locates the first unanswered question index in session.questions, restores
+   * status to 'active' so subsequent answer submissions work, and returns the
+   * resume index for the frontend to transition seamlessly.
+   * See docs/project-improvement/SMART_INTERVIEW_EXTENSION_AND_RESUME_PLAN.md.
+   */
+  async resumeSession(
+    sessionId: string,
+    userId: string | null
+  ): Promise<{ session: SessionData; resumeQuestionIndex: number }> {
+    const session = await this.getOwnedSession(sessionId, userId);
+
+    const answeredIds = new Set((session.answers || []).map((a) => a.questionId));
+    const firstUnansweredIndex = session.questions.findIndex((q) => !answeredIds.has(q.id));
+
+    if (firstUnansweredIndex === -1) {
+      throw new AppError('All questions in this interview have already been answered.', 400);
+    }
+
+    const updated = await interviewRepository.updateSessionWith(sessionId, () => ({
+      status: 'active',
+    }));
+
+    return {
+      session: updated || { ...session, status: 'active' },
+      resumeQuestionIndex: firstUnansweredIndex,
+    };
   }
 
   async extendSession(

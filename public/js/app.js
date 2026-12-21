@@ -937,6 +937,13 @@ class App {
     }
 
     const q = this.questions[this.currentQuestionIndex];
+    if (q && this.recognition && typeof this.recognition.setQuestionContext === 'function') {
+      this.recognition.setQuestionContext({
+        techStack: q.techStack || this.session?.techStack || '',
+        topic: q.topic || '',
+        expectedKeywords: Array.isArray(q.expectedKeywords) ? q.expectedKeywords : [],
+      });
+    }
     const qNum = this.currentQuestionIndex + 1;
     const total = this.questions.length;
 
@@ -1093,9 +1100,23 @@ class App {
     if (this.socket) this.socket.sendFinalAnswer(this.session.id, q.id, text);
   }
 
+  _isQuestionAnswered(questionId) {
+    const localAnswer = this.answers?.[questionId];
+    if (typeof localAnswer === 'string' && localAnswer.trim().length > 0) return true;
+    return (this.session?.answers || []).some(
+      (a) => a.questionId === questionId && typeof a.text === 'string' && a.text.trim().length > 0
+    );
+  }
+
   // ---- Next question ----
   nextQuestion() {
     this.currentQuestionIndex++;
+    while (
+      this.currentQuestionIndex < this.questions.length &&
+      this._isQuestionAnswered(this.questions[this.currentQuestionIndex].id)
+    ) {
+      this.currentQuestionIndex++;
+    }
     this.askCurrentQuestion();
   }
 
@@ -1208,7 +1229,7 @@ class App {
       const answersById = {};
       (data.session.answers || []).forEach((a) => { answersById[a.questionId] = a.text; });
 
-      const questions = containerId === 'questions-breakdown' ? this.questions : (data.session.questions || []);
+      const questions = (containerId === 'questions-breakdown' ? (this.questions || data.session?.questions) : data.session?.questions) || [];
       this.ui.refreshBreakdown(containerId, questions, evaluationsById, answersById, questionId);
 
       if (data.providerSwitch) {
@@ -1228,6 +1249,32 @@ class App {
   async extendInterview() {
     if (!this.session) return;
 
+    const questions = (this.questions && this.questions.length > 0) ? this.questions : (this.session.questions || []);
+    const firstUnansweredIndex = questions.findIndex((q) => !this._isQuestionAnswered(q.id));
+    const unansweredCount = questions.filter((q) => !this._isQuestionAnswered(q.id)).length;
+
+    if (unansweredCount > 0 && firstUnansweredIndex !== -1) {
+      this.ui.showExtendChoiceModal({
+        unansweredCount,
+        nextQuestionNumber: firstUnansweredIndex + 1,
+        totalCount: questions.length,
+        onResume: () => this.resumeUnansweredQuestions(firstUnansweredIndex),
+        onGenerateNew: () => this._executeExtendWithNewQuestions(),
+      });
+      return;
+    }
+
+    await this._executeExtendWithNewQuestions();
+  }
+
+  async _executeExtendWithNewQuestions() {
+    if (!this.session) return;
+
+    const previousQuestionCount =
+      (this.questions && this.questions.length) ||
+      (this.session.questions && this.session.questions.length) ||
+      0;
+
     this.setState(STATE.LOADING);
     this.ui.showPanel('loading-panel');
     this.ui.el('loading-title').textContent = 'Generating More Questions';
@@ -1243,10 +1290,10 @@ class App {
       const data = await resp.json();
       if (!data.success) throw new Error(data.error || 'Failed to extend');
 
-      // Update session with new questions
+      // Update session with new questions and jump to the first newly generated question
       this.session = data.session;
       this.questions = data.session.questions;
-      // currentQuestionIndex should already be at the first new question position
+      this.currentQuestionIndex = previousQuestionCount;
 
       if (data.providerSwitch) {
         this._showToast(
@@ -1260,6 +1307,45 @@ class App {
     } catch (e) {
       console.error('[App] Extend interview error:', e);
       this._showToast('Failed to extend interview: ' + e.message, 'error');
+      this.ui.showPanel('completion-panel');
+      this.setState(STATE.COMPLETE);
+    }
+  }
+
+  async resumeUnansweredQuestions(firstUnansweredIndex) {
+    if (!this.session) return;
+
+    this.setState(STATE.LOADING);
+    this.ui.showPanel('loading-panel');
+    this.ui.el('loading-title').textContent = 'Resuming Interview';
+    this.ui.el('loading-subtitle').textContent = 'Preparing your remaining questions...';
+
+    try {
+      const resp = await fetch(`/api/interviews/${this.session.id}/resume`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      });
+      const data = await resp.json();
+      if (!data.success) throw new Error(data.error || 'Failed to resume interview');
+
+      this.session = data.session || data.data?.session || this.session;
+      this.questions = this.session.questions || this.questions;
+      (this.session.answers || []).forEach((a) => {
+        if (!this.answers[a.questionId]) this.answers[a.questionId] = a.text;
+      });
+      const resumeIndex = data.resumeQuestionIndex ?? data.data?.resumeQuestionIndex ?? firstUnansweredIndex;
+      this.currentQuestionIndex = resumeIndex;
+
+      // Reconnect/join socket room if needed
+      if (this.socket && this.session.id) {
+        this.socket.joinSession(this.session.id);
+      }
+
+      this.ui.showPanel('interview-panel');
+      this.askCurrentQuestion();
+    } catch (e) {
+      console.error('[App] Resume interview error:', e);
+      this._showToast('Failed to resume interview: ' + e.message, 'error');
       this.ui.showPanel('completion-panel');
       this.setState(STATE.COMPLETE);
     }

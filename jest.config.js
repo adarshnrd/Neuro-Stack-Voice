@@ -2,9 +2,12 @@
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
-  roots: ['<rootDir>/tests'],
+  roots: ['<rootDir>/tests', '<rootDir>/public'],
   testMatch: ['**/*.test.ts'],
   setupFiles: ['<rootDir>/tests/env.setup.ts'],
+  transform: {
+    '^.+\\.[tj]s$': ['ts-jest', { tsconfig: { allowJs: true, rootDir: '.' } }],
+  },
   clearMocks: true,
   collectCoverageFrom: [
     'src/**/*.ts',
